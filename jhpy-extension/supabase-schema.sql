@@ -83,3 +83,52 @@ on conflict (id) do nothing;
 --     notice = '本次更新修复了提交顺序问题，请更新后使用。',
 --     updated_at = now()
 -- where id = 1;
+
+-- ============================================================
+-- 8. 飞书扫码授权（1.4.0 新增）
+-- 扩展发起扫码 → 飞书回调服务写入令牌 → 扩展轮询读取一次即止。
+-- refresh_token 只保存在服务端，扩展永远读不到。
+-- ============================================================
+create table if not exists public.jhpy_feishu_auth (
+  state             text primary key,
+  user_id           uuid not null references auth.users(id) on delete cascade,
+  status            text not null default 'pending'
+                    check (status in ('pending','ready','error','revoked')),
+  access_token      text,
+  refresh_token     text,
+  expires_at        timestamptz,
+  state_expires_at  timestamptz not null default now() + interval '10 minutes',
+  scope             text not null default '',
+  error             text not null default '',
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+
+create index if not exists jhpy_feishu_auth_user_idx on public.jhpy_feishu_auth (user_id, created_at desc);
+create index if not exists jhpy_feishu_auth_exp_idx  on public.jhpy_feishu_auth (state_expires_at);
+
+alter table public.jhpy_feishu_auth enable row level security;
+
+-- 默认 public 表会授予 anon/authenticated 全部权限，这里先收回
+revoke all on public.jhpy_feishu_auth from anon, authenticated;
+
+drop policy if exists "jhpy feishu read self" on public.jhpy_feishu_auth;
+create policy "jhpy feishu read self" on public.jhpy_feishu_auth
+  for select to authenticated
+  using (auth.uid() = user_id);
+
+-- 列级授权：故意不授予 refresh_token
+grant select (state, user_id, status, access_token, expires_at, scope, error, created_at, updated_at)
+  on public.jhpy_feishu_auth to authenticated;
+
+-- 9. 定期清理过期授权记录（Supabase 默认支持 pg_cron）
+create extension if not exists pg_cron;
+
+select cron.unschedule('jhpy_feishu_auth_cleanup')
+where exists (select 1 from cron.job where jobname = 'jhpy_feishu_auth_cleanup');
+
+select cron.schedule('jhpy_feishu_auth_cleanup', '0 4 * * *', $$
+  delete from public.jhpy_feishu_auth
+   where (status <> 'ready' and state_expires_at < now() - interval '1 day')
+      or updated_at < now() - interval '90 days';
+$$);

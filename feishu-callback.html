@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>飞书授权处理中</title>
+<style>
+body{margin:0;background:#f4f6f9;font-family:-apple-system,'Microsoft YaHei',sans-serif}
+.box{max-width:420px;margin:64px auto;padding:28px 24px;background:#fff;border-radius:12px;box-shadow:0 8px 28px rgba(0,0,0,.08);text-align:center;color:#303133;font-size:14px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="box" id="box">正在处理授权，请稍候…</div>
+<script>
+(function () {
+  var FN = 'https://iwmzgwacwoymqvzrbjax.supabase.co/functions/v1/feishu-auth';
+  var KEY = 'sb_publishable_ns2W_DPw_i59C-3urVeDSQ_3vzUUIo_';
+  var box = document.getElementById('box');
+  var p = new URLSearchParams(location.search);
+  var q = new URLSearchParams();
+  ['code', 'state', 'error'].forEach(function (k) { if (p.get(k)) q.set(k, p.get(k)); });
+  if (!q.get('state')) { box.textContent = '缺少授权参数，请回到浏览器扩展重新生成二维码。'; return; }
+  fetch(FN + '?' + q.toString(), { headers: { apikey: KEY } })
+    .then(function (r) { return r.text(); })
+    .then(function (html) {
+      if (/^\s*\{/.test(html)) { box.textContent = '授权服务返回异常：' + html.slice(0, 200); return; }
+      document.open(); document.write(html); document.close();
+    })
+    .catch(function (e) { box.textContent = '处理失败：' + e + '。请回到扩展重试。'; });
+})();
+</script>
+</body>
+</html>

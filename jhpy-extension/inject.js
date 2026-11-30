@@ -100,7 +100,7 @@
   #jhpy-panel.jp-collapsed .jp-body{display:none}
   #jhpy-panel .jp-row{display:flex;align-items:center;gap:8px;margin-bottom:8px}
   #jhpy-panel .jp-row label{width:38px;color:#606266;flex:none}
-  #jhpy-panel input[type=date],#jhpy-panel input[type=number],#jhpy-panel input[type=email],#jhpy-panel input[type=password]{flex:1;height:30px;border:1px solid #dcdfe6;border-radius:6px;padding:0 8px;font-size:13px}
+  #jhpy-panel input[type=date],#jhpy-panel input[type=number],#jhpy-panel input[type=email],#jhpy-panel input[type=password],#jhpy-panel input[type=text]{flex:1;height:30px;border:1px solid #dcdfe6;border-radius:6px;padding:0 8px;font-size:13px}
   #jhpy-panel .jp-btns{display:flex;gap:8px;margin:8px 0}
   #jhpy-panel button{flex:1;height:30px;border:1px solid #dcdfe6;background:#fff;border-radius:6px;cursor:pointer;font-size:13px;color:#303133}
   #jhpy-panel button:hover{background:#f5f7fa}
@@ -142,6 +142,15 @@
   #jhpy-panel #jp-data-box{margin-top:6px}
   #jhpy-panel #jp-data-box .jp-row label{width:52px}
   #jhpy-panel .jp-tip{font-size:11px;line-height:1.5;color:#909399;margin-top:2px}
+  #jhpy-panel .jp-tip.err{color:#c0392b}
+  #jhpy-panel .jp-tip.ok{color:#1f7a4d}
+  #jhpy-panel .jp-step{border-top:1px solid #f0f2f5;padding-top:8px;margin-top:8px}
+  #jhpy-panel .jp-step-h{font-weight:600;margin-bottom:6px;display:flex;gap:6px;align-items:center}
+  #jhpy-panel .jp-qr{display:none;width:200px;height:200px;margin:4px auto;align-items:center;justify-content:center;background:#fff;border:1px solid #ebeef5;border-radius:6px}
+  #jhpy-panel .jp-qr canvas,#jhpy-panel .jp-qr img{width:192px!important;height:192px!important}
+  #jhpy-panel .jp-badge{font-size:11px;padding:1px 6px;border-radius:4px;background:#f0f2f5;color:#909399;font-weight:400}
+  #jhpy-panel .jp-badge.ok{background:#eaf7ef;color:#1f7a4d}
+  #jhpy-panel .jp-badge.err{background:#fdecec;color:#c0392b}
   `;
 
   function $(sel) { return document.querySelector(sel); }
@@ -189,13 +198,33 @@
           <div class="jp-data-info">
             <span id="jp-data-dot" class="jp-dot"></span>
             <span id="jp-data-text">数据：内置快照</span>
-            <button id="jp-data-toggle">设置</button>
+            <button id="jp-data-toggle">数据与授权</button>
           </div>
           <div id="jp-data-box" style="display:none">
-            <div class="jp-row"><label>AppID</label><input id="jp-appid" type="text" placeholder="cli_xxxxxxxxxxxxxxxx"></div>
-            <div class="jp-row"><label>Secret</label><input id="jp-appsecret" type="password" placeholder="应用凭证 App Secret"></div>
+            <div class="jp-step">
+              <div class="jp-step-h">① 飞书扫码授权 <span id="jp-fs-badge" class="jp-badge">未授权</span></div>
+              <div id="jp-fs-qr" class="jp-qr"></div>
+              <div class="jp-btns">
+                <button id="jp-fs-start" class="primary">生成授权二维码</button>
+                <button id="jp-fs-open">在浏览器打开授权页</button>
+              </div>
+              <div class="jp-btns" id="jp-fs-after" style="display:none">
+                <button id="jp-fs-check">我已授权，立即检查</button>
+                <button id="jp-fs-reauth">重新授权</button>
+              </div>
+              <div id="jp-fs-msg" class="jp-tip">还没有授权。点上面的按钮，用手机飞书扫一下即可。</div>
+            </div>
+            <div class="jp-step">
+              <div class="jp-step-h">② 粘贴你的多维表格链接</div>
+              <div class="jp-row"><label>链接</label><input id="jp-base-url" type="text" placeholder="https://xxx.feishu.cn/base/xxxxxxxx"></div>
+              <div class="jp-btns">
+                <button id="jp-base-save" class="primary">保存并检查分表</button>
+                <button id="jp-base-recheck">重新检查分表</button>
+              </div>
+              <div id="jp-base-msg" class="jp-tip"></div>
+            </div>
             <div class="jp-btns"><button id="jp-data-save" class="primary">保存并刷新数据</button></div>
-            <div class="jp-tip">需在飞书开放平台为该应用开通 base:record:read 并发布版本，且把应用添加为该多维表格的「文档应用」。每次点「载入并预演」都会自动拉取最新数据。</div>
+            <div class="jp-tip">授权只读取多维表格（只读），不会修改你的任何内容。授权约 2 小时过期，过期后再扫一次即可。</div>
           </div>
         </div>
         <div class="jp-btns">
@@ -247,27 +276,37 @@
     $('#jp-update-btn').addEventListener('click', openUpdatePage);
     $('#jp-update-retry').addEventListener('click', () => { startApp(); });
 
-    // 飞书数据同步
+    // 飞书扫码授权
     if (!hasExtensionApi()) {
       $('#jp-data-toggle').style.display = 'none';
     } else {
       $('#jp-data-toggle').addEventListener('click', () => {
         const box = $('#jp-data-box');
-        box.style.display = box.style.display === 'none' ? 'block' : 'none';
+        const show = box.style.display === 'none' || !box.style.display;
+        box.style.display = show ? 'block' : 'none';
+        if (show) fsLoadStatus();
       });
+      $('#jp-fs-start').addEventListener('click', () => { fsStartAuth(); });
+      $('#jp-fs-open').addEventListener('click', () => {
+        if (LAST_AUTH_URL) sendBg({ type: 'JHPY_OPEN_URL', url: LAST_AUTH_URL });
+      });
+      $('#jp-fs-check').addEventListener('click', () => { pollTick(true); });
+      $('#jp-fs-reauth').addEventListener('click', async () => {
+        await fsCall('logout');
+        clearQr();
+        fsStartAuth();
+      });
+      $('#jp-base-save').addEventListener('click', () => { fsSaveBase(); });
+      $('#jp-base-recheck').addEventListener('click', () => { fsSaveBase(); });
       $('#jp-data-save').addEventListener('click', async () => {
-        const id = $('#jp-appid').value.trim();
-        const sec = $('#jp-appsecret').value.trim();
-        if (!id || !sec) { setStatus('请填写 App ID 和 App Secret'); return; }
-        await saveCreds(id, sec);
         const ok = await refreshData({ manual: true });
         if (ok) setStatus('数据已更新，可以「载入并预演」。');
       });
-      loadCreds().then((o) => {
-        if (o && o.jhpyAppId) $('#jp-appid').value = o.jhpyAppId;
-        if (o && o.jhpyAppSecret) $('#jp-appsecret').value = o.jhpyAppSecret;
-        updateDataInfo();
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) stopPoll();
+        else if (POLL.state && POLL.started) startPoll(POLL.state, true);
       });
+      fsLoadStatus();
     }
 
     // 默认日期为今天
@@ -300,20 +339,162 @@
     catch (e) { return false; }
   }
 
-  function loadCreds() {
-    if (!hasExtensionApi()) return Promise.resolve({});
-    return new Promise((res) => {
-      try { chrome.storage.local.get(['jhpyAppId', 'jhpyAppSecret'], (o) => res(o || {})); }
-      catch (e) { res({}); }
-    });
+  /* ==================== 飞书扫码授权（扩展版） ==================== */
+  const POLL = { state: '', timer: null, started: 0, busy: false };
+  let LAST_AUTH_URL = '';
+
+  function fsCall(action, data) {
+    return sendBg(Object.assign({ type: 'JHPY_FEISHU', action: action }, data || {}));
   }
 
-  function saveCreds(appId, appSecret) {
-    if (!hasExtensionApi()) return Promise.resolve(false);
-    return new Promise((res) => {
-      try { chrome.storage.local.set({ jhpyAppId: appId, jhpyAppSecret: appSecret }, () => res(true)); }
-      catch (e) { res(false); }
-    });
+  function fsMsg(text, kind) {
+    const el = $('#jp-fs-msg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'jp-tip' + (kind ? ' ' + kind : '');
+  }
+
+  function setFsBadge(kind, text) {
+    const el = $('#jp-fs-badge');
+    if (!el) return;
+    el.className = 'jp-badge' + (kind ? ' ' + kind : '');
+    el.textContent = text || '';
+  }
+
+  function fsBaseMsgText(text, kind) {
+    const el = $('#jp-base-msg');
+    if (!el) return;
+    el.textContent = text || '';
+    el.className = 'jp-tip' + (kind ? ' ' + kind : '');
+  }
+
+  function fsBaseMsg(found, missing, conflicts) {
+    let t = '已识别 ' + (found || 0) + ' 个分表。';
+    if (missing && missing.length) t += ' 缺少第 ' + missing.join('、') + ' 课（这些课次将不使用飞书数据）。';
+    if (conflicts && conflicts.length) t += ' 第 ' + conflicts.join('、') + ' 课有重名分表，已取第一个。';
+    fsBaseMsgText(t, '');
+  }
+
+  async function fsLoadStatus() {
+    const r = await fsCall('status');
+    if (!r || !r.ok) return;
+    if (r.authorized) {
+      setFsBadge('ok', '已授权');
+      $('#jp-fs-after').style.display = 'flex';
+      clearQr();
+    } else if (r.expired) {
+      setFsBadge('err', '已过期');
+      fsMsg('飞书授权已过期，点「生成授权二维码」再扫一次即可。', 'err');
+      $('#jp-fs-after').style.display = 'flex';
+    } else if (r.status === 'pending' && r.state) {
+      setFsBadge('', '等待授权');
+      if (r.authorize_url) { LAST_AUTH_URL = r.authorize_url; renderQr(r.authorize_url); }
+      fsMsg('二维码已生成，请用手机飞书扫码并点「同意」。');
+      $('#jp-fs-after').style.display = 'flex';
+      startPoll(r.state, true);
+    } else {
+      setFsBadge('', '未授权');
+    }
+    if (r.base && r.base.url) $('#jp-base-url').value = r.base.url;
+    if (r.base && r.base.found) fsBaseMsg(r.base.found, r.base.missing, []);
+  }
+
+  async function fsStartAuth() {
+    setFsBadge('', '准备中');
+    fsMsg('正在准备二维码…');
+    clearQr();
+    const r = await fsCall('start');
+    if (!r || !r.ok) {
+      setFsBadge('err', '失败');
+      fsMsg((r && r.error) || '生成二维码失败，请稍后重试。', 'err');
+      return;
+    }
+    LAST_AUTH_URL = r.authorize_url;
+    const okQr = renderQr(r.authorize_url);
+    setFsBadge('', '等待授权');
+    fsMsg(okQr ? '请用手机飞书扫码，然后点「同意授权」。' : '二维码加载失败，请点「在浏览器打开授权页」完成授权。', okQr ? '' : 'err');
+    $('#jp-fs-after').style.display = 'flex';
+    startPoll(r.state, false);
+  }
+
+  function renderQr(url) {
+    const box = $('#jp-fs-qr');
+    if (!box) return false;
+    box.innerHTML = '';
+    if (typeof window.QRCode !== 'function') { box.style.display = 'none'; return false; }
+    box.style.display = 'flex';
+    try {
+      new window.QRCode(box, { text: url, width: 192, height: 192, correctLevel: window.QRCode.CorrectLevel.M });
+      return true;
+    } catch (e) {
+      box.style.display = 'none';
+      return false;
+    }
+  }
+
+  function clearQr() {
+    const box = $('#jp-fs-qr');
+    if (box) { box.innerHTML = ''; box.style.display = 'none'; }
+  }
+
+  function startPoll(state, resume) {
+    if (!state) return;
+    POLL.state = state;
+    if (!POLL.started) POLL.started = Date.now();
+    stopPoll();
+    POLL.timer = setTimeout(() => { pollTick(false); }, resume ? 300 : 1500);
+  }
+
+  function stopPoll() {
+    if (POLL.timer) { clearTimeout(POLL.timer); POLL.timer = null; }
+  }
+
+  async function pollTick(manual) {
+    if (!POLL.state) {
+      if (manual) fsMsg('请先点「生成授权二维码」。', 'err');
+      return;
+    }
+    if (POLL.busy) return;
+    POLL.busy = true;
+    let r = null;
+    try { r = await fsCall('poll', { state: POLL.state }); } finally { POLL.busy = false; }
+
+    if (r && r.ok && r.status === 'ready') {
+      stopPoll();
+      POLL.started = 0;
+      setFsBadge('ok', '已授权');
+      fsMsg('授权成功！接下来粘贴你的多维表格链接即可。', 'ok');
+      updateDataInfo();
+      return;
+    }
+    if (r && r.ok && r.status === 'error') {
+      stopPoll();
+      setFsBadge('err', '授权失败');
+      fsMsg(r.error || '授权失败，请重新生成二维码再试。', 'err');
+      return;
+    }
+    if (Date.now() - POLL.started > 180000) {
+      stopPoll();
+      setFsBadge('err', '超时');
+      fsMsg('3 分钟没收到飞书的授权结果。可能是没点「同意」或网络慢，点「生成授权二维码」再来一次。', 'err');
+      return;
+    }
+    const next = Date.now() - POLL.started > 30000 ? 3000 : 1500;
+    stopPoll();
+    POLL.timer = setTimeout(() => { pollTick(false); }, next);
+  }
+
+  async function fsSaveBase() {
+    const url = ($('#jp-base-url').value || '').trim();
+    if (!url) { fsBaseMsgText('请先粘贴多维表格链接。', 'err'); return; }
+    fsBaseMsgText('正在检查分表…');
+    const r = await fsCall('setBase', { url: url });
+    if (!r || !r.ok) {
+      fsBaseMsgText((r && r.error) || '检查失败，请稍后重试。', 'err');
+      return;
+    }
+    fsBaseMsg(r.found, r.missing, r.conflicts);
+    updateDataInfo();
   }
 
   /* ==================== Supabase 登录 ==================== */
@@ -365,6 +546,7 @@
     const ue = $('#jp-user-email');
     if (ue) ue.textContent = em ? '已登录：' + em : '已登录';
     updateDataInfo();
+    fsLoadStatus();
   }
 
   /* ==================== 版本闸门（后台强制更新） ==================== */
@@ -503,18 +685,27 @@
     const o = opt || {};
     if (S.refreshing) return false;
     if (!hasExtensionApi()) {
-      if (o.manual) log('当前是油猴版，浏览器限制跨域，无法自动同步飞书数据，继续使用内置快照。', 'err');
+      if (o.manual) log('当前环境不支持自动同步飞书数据，继续使用内置快照。', 'err');
       return false;
     }
-    const store = await loadCreds();
-    if (!store.jhpyAppId || !store.jhpyAppSecret) {
-      updateDataInfo('未配置凭据');
-      if (o.manual) {
-        $('#jp-data-box').style.display = 'block';
-        setStatus('请先填写飞书应用的 App ID 与 App Secret。');
-      } else {
-        log('未配置飞书应用凭据，本次使用内置快照。点「设置」可配置自动更新。', 'err');
-      }
+
+    const st = await fsCall('status');
+    if (!st || !st.ok) {
+      log('无法读取授权状态：' + ((st && st.error) || '网络异常'), 'err');
+      return false;
+    }
+    if (!st.authorized) {
+      updateDataInfo(st.expired ? '授权已过期' : '未授权飞书');
+      $('#jp-data-box').style.display = 'block';
+      if (st.expired) fsMsg('飞书授权已过期，请重新生成二维码扫一次。', 'err');
+      else fsMsg('还没有授权飞书。点「生成授权二维码」，用手机飞书扫一下。', 'err');
+      if (o.manual) setStatus('请先在「数据与授权」里完成扫码授权。');
+      return false;
+    }
+    if (!st.base || !st.base.found) {
+      updateDataInfo('未填写表格链接');
+      $('#jp-data-box').style.display = 'block';
+      if (o.manual) setStatus('请先在「数据与授权」里粘贴你的多维表格链接。');
       return false;
     }
 
@@ -524,26 +715,23 @@
     if (txt) txt.textContent = '数据：正在从飞书拉取…';
     log('正在从飞书多维表格拉取最新数据…');
     try {
-      const resp = await new Promise((resolve) => {
-        try {
-          chrome.runtime.sendMessage({ type: 'JHPY_REFRESH', appId: store.jhpyAppId, appSecret: store.jhpyAppSecret }, (r) => {
-            if (chrome.runtime.lastError) resolve({ ok: false, error: chrome.runtime.lastError.message });
-            else resolve(r);
-          });
-        } catch (e) { resolve({ ok: false, error: e.message }); }
-      });
+      const resp = await sendBg({ type: 'JHPY_REFRESH' });
       if (!resp || !resp.ok) {
         const msg = (resp && resp.error) || '未知错误';
         log('自动更新失败：' + msg + '（本次继续使用内置快照）', 'err');
         updateDataInfo('同步失败');
+        if (resp && resp.code === 'REAUTH') fsMsg('飞书授权已失效，请重新扫码。', 'err');
         return false;
       }
       DATA = resp.data;
       DATA_SOURCE = 'feishu';
       DATA_AT = (resp.stats && resp.stats.at) || Date.now();
       updateDataInfo();
-      log('数据已更新：' + ((resp.stats && resp.stats.records) || 0) + ' 条记录（耗时 ' +
-        (((resp.stats && resp.stats.ms) || 0) / 1000).toFixed(1) + ' 秒）', 'ok');
+      const miss = (resp.stats && resp.stats.missing) || [];
+      let m = '数据已更新：' + ((resp.stats && resp.stats.records) || 0) + ' 条记录（耗时 ' +
+        (((resp.stats && resp.stats.ms) || 0) / 1000).toFixed(1) + ' 秒）';
+      if (miss.length) m += '，缺少第 ' + miss.join('、') + ' 课的分表';
+      log(m, 'ok');
       return true;
     } finally {
       S.refreshing = false;
@@ -950,6 +1138,15 @@
     $('#jp-preview').disabled = true;
     setStatus('正在更新数据…');
     await refreshData();
+
+    if (DATA_SOURCE !== 'feishu') {
+      const cont = window.confirm('当前使用的是内置示例数据，填进去的评语不是真实课堂记录。仍要继续预演吗？');
+      if (!cont) {
+        $('#jp-preview').disabled = false;
+        setStatus('已取消预演。请先完成飞书授权并粘贴表格链接。');
+        return;
+      }
+    }
 
     S.running = true; S.stop = false; S.tasks = []; S.dateStr = dateStr; S.lessonNo = lessonNo;
     $('#jp-review').style.display = 'none';
